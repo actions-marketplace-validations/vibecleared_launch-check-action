@@ -33,7 +33,9 @@ async function call(base, method, path, { body, key } = {}) {
   if (key) headers.authorization = `Bearer ${key}`;
   const r = await fetch(`${base}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(150_000) });
   let data;
-  try { data = await r.json(); } catch { data = { error: `HTTP ${r.status}`, code: 'bad_response' }; }
+  try { data = await r.json(); } catch { data = null; }
+  // A reply that is not a JSON object (maintenance page, proxy error) is never a result.
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return { status: r.status >= 400 ? r.status : 502, data: { error: `VibeCleared returned no valid answer (HTTP ${r.status}).`, code: 'bad_response' } };
   return { status: r.status, data };
 }
 
@@ -81,7 +83,10 @@ async function run() {
   }
   if (out.status === 'failed') throw new Error(`The scan failed: ${out.error || 'unknown error'}`);
 
-  const g = out.gate || { passed: true, blocking: [] };
+  // Only a finished scan with an explicit gate decision may pass or fail the step.
+  if (out.status !== 'done') throw new Error(`VibeCleared returned no finished scan (status: ${out.status ?? 'missing'}).`);
+  const g = out.gate;
+  if (!g || typeof g.passed !== 'boolean' || !Array.isArray(g.blocking)) throw new Error('VibeCleared returned no gate decision for this scan.');
   setOutput('score', out.launch_score ?? '');
   setOutput('grade', out.grade ?? '');
   setOutput('verdict', out.verdict ?? '');
